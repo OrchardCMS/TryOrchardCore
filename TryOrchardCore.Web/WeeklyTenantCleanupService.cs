@@ -23,11 +23,15 @@ public sealed class WeeklyTenantCleanupService(IShellHost host, ILogger<WeeklyTe
         while (!stoppingToken.IsCancellationRequested)
         {
             var now = DateTime.UtcNow;
+
             await Task.Delay(Schedule.GetNextOccurrence(now) - now, stoppingToken);
+
             try
             {
                 await host.InitializeAsync();
+
                 var scope = await host.GetScopeAsync(ShellSettings.DefaultShellName);
+
                 await scope.UsingAsync(shell => RemoveTenantsAsync(shell.ServiceProvider, stoppingToken));
             }
             catch (Exception ex) when (!ex.IsFatal() && !stoppingToken.IsCancellationRequested)
@@ -51,6 +55,7 @@ public sealed class WeeklyTenantCleanupService(IShellHost host, ILogger<WeeklyTe
         {
             return;
         }
+
         await using var sweep = sweepLock;
 
         var manager = services.GetRequiredService<IShellRemovalManager>();
@@ -64,6 +69,7 @@ public sealed class WeeklyTenantCleanupService(IShellHost host, ILogger<WeeklyTe
             {
                 await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
             }
+
             foreach (var (original, attempted) in pending.ToArray())
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -110,11 +116,14 @@ public sealed class WeeklyTenantCleanupService(IShellHost host, ILogger<WeeklyTe
             if (current.IsRunning())
             {
                 await host.UpdateShellSettingsAsync(current.AsDisabled());
+
                 current = host.GetSettings(name);
             }
 
             pending[original] = current;
+
             var result = await manager.RemoveAsync(current, localOnly);
+
             if (!result.Success)
             {
                 logger.LogWarning("Could not remove demo tenant {Tenant}: {Reason}", name, result.ErrorMessage);
