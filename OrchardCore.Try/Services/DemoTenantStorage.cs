@@ -44,6 +44,7 @@ public sealed partial class DemoTenantStorage(
         var sitePath = Path.Combine(options.Value.ShellsApplicationDataPath, options.Value.ShellsContainerName, name);
         var siteExists = EntryExists(sitePath, removing);
         var webRootExists = EntryExists(Path.Combine(environment.WebRootPath, name), removing);
+
         return siteExists || webRootExists;
     }
 
