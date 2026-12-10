@@ -15,7 +15,6 @@ public class Startup : StartupBase
     {
         services.AddSetup();
         services.AddScoped<DemoTenantStorage>();
-        services.AddScoped<DemoTenantCleanup>();
         services.AddDataMigration<Migrations>();
     }
 

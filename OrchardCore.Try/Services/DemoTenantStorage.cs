@@ -30,21 +30,6 @@ public sealed partial class DemoTenantStorage(
     public Task<ILocker> LockAsync(string name) =>
         distributedLock.AcquireLockAsync("DemoTenant:" + name.ToUpperInvariant(), TimeSpan.FromMinutes(30));
 
-    public async Task<bool> TryRegisterAsync(ShellSettings settings)
-    {
-        await using var locker = await LockAsync(settings.Name);
-        if (HasFiles(settings.Name) || await IsRegisteredAsync(settings.Name))
-        {
-            return false;
-        }
-
-        // Orchard preserves the first version ID as the tenant ID through setup, reloads and disabling.
-        settings.VersionId = Guid.NewGuid().ToString("N");
-        await settingsManager.SaveSettingsAsync(settings);
-        await shellHost.GetOrCreateShellContextAsync(settings);
-        return true;
-    }
-
     public async Task<bool> IsRegisteredAsync(string name) =>
         shellHost.TryGetSettings(name, out _) ||
         (await settingsManager.LoadSettingsNamesAsync()).Contains(name, StringComparer.OrdinalIgnoreCase);
@@ -56,9 +41,9 @@ public sealed partial class DemoTenantStorage(
             throw new InvalidOperationException("The tenant name must be a valid demo site directory name.");
         }
 
-        var siteRoot = Path.Combine(options.Value.ShellsApplicationDataPath, options.Value.ShellsContainerName);
-        var siteExists = EntryExists(Path.Combine(Path.GetFullPath(siteRoot), name), removing);
-        var webRootExists = EntryExists(Path.Combine(Path.GetFullPath(environment.WebRootPath), name), removing);
+        var sitePath = Path.Combine(options.Value.ShellsApplicationDataPath, options.Value.ShellsContainerName, name);
+        var siteExists = EntryExists(sitePath, removing);
+        var webRootExists = EntryExists(Path.Combine(environment.WebRootPath, name), removing);
         return siteExists || webRootExists;
     }
 
@@ -74,11 +59,7 @@ public sealed partial class DemoTenantStorage(
 
             return true;
         }
-        catch (FileNotFoundException)
-        {
-            return false;
-        }
-        catch (DirectoryNotFoundException)
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             return false;
         }

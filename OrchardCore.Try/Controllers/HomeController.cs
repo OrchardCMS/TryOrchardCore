@@ -41,6 +41,7 @@ public sealed class HomeController : Controller
     private const bool emailToBcc = false;
 
     private readonly IUserService _userService;
+    private readonly IShellSettingsManager _shellSettingsManager;
     private readonly DemoTenantStorage _tenantStorage;
     private readonly IShellHost _shellHost;
     private readonly IEmailService _emailService;
@@ -55,6 +56,7 @@ public sealed class HomeController : Controller
 
     public HomeController(
         IUserService userService,
+        IShellSettingsManager shellSettingsManager,
         DemoTenantStorage tenantStorage,
         IShellHost shellHost,
         IEmailService emailService,
@@ -69,6 +71,7 @@ public sealed class HomeController : Controller
         IStringLocalizer<HomeController> stringLocalizer)
     {
         _userService = userService;
+        _shellSettingsManager = shellSettingsManager;
         _tenantStorage = tenantStorage;
         _shellHost = shellHost;
         _emailService = emailService;
@@ -115,39 +118,45 @@ public sealed class HomeController : Controller
             ModelState.AddModelError(nameof(RegisterUserViewModel.Handle), T["Invalid tenant name. Must contain characters only and no spaces."]);
         }
 
+        MailMessage message = null;
         if (ModelState.IsValid)
         {
-            var recipes = await _setupService.GetSetupRecipesAsync();
-            var recipe = recipes.FirstOrDefault(x => x.Name == model.RecipeName);
-
-            if (recipe == null)
+            await using var nameLock = await _tenantStorage.LockAsync(model.Handle);
+            if (_tenantStorage.HasFiles(model.Handle) || await _tenantStorage.IsRegisteredAsync(model.Handle))
             {
-                ModelState.AddModelError(nameof(RegisterUserViewModel.RecipeName), T["Invalid recipe name."]);
+                ModelState.AddModelError(nameof(RegisterUserViewModel.Handle), T["This site name already exists."]);
             }
             else
             {
-                var adminName = defaultAdminName;
-                var adminPassword = GenerateRandomPassword();
-                var siteName = model.SiteName;
+                var recipes = await _setupService.GetSetupRecipesAsync();
+                var recipe = recipes.FirstOrDefault(x => x.Name == model.RecipeName);
 
-                var shellSettings = new ShellSettings
+                if (recipe == null)
                 {
-                    Name = model.Handle,
-                    RequestUrlPrefix = model.Handle.ToLowerInvariant(),
-                    RequestUrlHost = null,
-                    State = TenantState.Uninitialized
-                };
-                shellSettings["Description"] = $"{model.SiteName} {model.Email}";
-                shellSettings["RecipeName"] = model.RecipeName;
-                shellSettings["DatabaseProvider"] = "Sqlite";
-                shellSettings[registrationTokenVersionKey] = "2";
-
-                if (!await _tenantStorage.TryRegisterAsync(shellSettings))
-                {
-                    ModelState.AddModelError(nameof(RegisterUserViewModel.Handle), T["This site name already exists."]);
+                    ModelState.AddModelError(nameof(RegisterUserViewModel.RecipeName), T["Invalid recipe name."]);
                 }
                 else
                 {
+                    var adminName = defaultAdminName;
+                    var adminPassword = GenerateRandomPassword();
+                    var siteName = model.SiteName;
+
+                    var shellSettings = new ShellSettings
+                    {
+                        Name = model.Handle,
+                        VersionId = Guid.NewGuid().ToString("N"),
+                        RequestUrlPrefix = model.Handle.ToLowerInvariant(),
+                        RequestUrlHost = null,
+                        State = TenantState.Uninitialized
+                    };
+                    shellSettings["Description"] = $"{model.SiteName} {model.Email}";
+                    shellSettings["RecipeName"] = model.RecipeName;
+                    shellSettings["DatabaseProvider"] = "Sqlite";
+                    shellSettings[registrationTokenVersionKey] = "2";
+
+                    await _shellSettingsManager.SaveSettingsAsync(shellSettings);
+                    await _shellHost.GetOrCreateShellContextAsync(shellSettings);
+
                     var siteUrl = GetTenantUrl(shellSettings);
 
                     var dataProtector = GetPasswordProtector(shellSettings);
@@ -174,7 +183,7 @@ public sealed class HomeController : Controller
                         htmlBody = writer.ToString();
                     }
 
-                    var message = new MailMessage
+                    message = new MailMessage
                     {
                         To = model.Email,
                         Subject = emailSubject,
@@ -185,17 +194,20 @@ public sealed class HomeController : Controller
                     {
                         message.Bcc = _smtpSettingsOptions.Value.DefaultSender;
                     }
-
-                    await _emailService.SendAsync(message);
-
-                    if (isAjax)
-                    {
-                        return Json(new { success = true });
-                    }
-
-                    return RedirectToAction(nameof(Success));
                 }
             }
+        }
+
+        if (message != null)
+        {
+            await _emailService.SendAsync(message);
+
+            if (isAjax)
+            {
+                return Json(new { success = true });
+            }
+
+            return RedirectToAction(nameof(Success));
         }
 
         if (isAjax)
@@ -281,13 +293,9 @@ public sealed class HomeController : Controller
     private ITimeLimitedDataProtector GetPasswordProtector(ShellSettings settings)
     {
         var protector = _dataProtectionProvider.CreateProtector(dataProtectionPurpose);
-        // Keep outstanding links issued before tenant-bound tokens usable on their original registrations.
-        if (settings[registrationTokenVersionKey] == "2")
-        {
-            protector = protector.CreateProtector(settings.TenantId);
-        }
-
-        return protector.ToTimeLimitedDataProtector();
+        // Existing unversioned links use the original protector.
+        return (settings[registrationTokenVersionKey] == "2" ? protector.CreateProtector(settings.TenantId) : protector)
+            .ToTimeLimitedDataProtector();
     }
 
     private string Decrypt(string encryptedString, ShellSettings settings)
@@ -376,5 +384,4 @@ public sealed class HomeController : Controller
 
         return new string(chars.ToArray());
     }
-
 }
