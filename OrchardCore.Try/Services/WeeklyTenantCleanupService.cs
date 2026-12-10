@@ -6,13 +6,12 @@ using OrchardCore.Environment.Shell;
 using OrchardCore.Environment.Shell.Removing;
 using OrchardCore.Locking.Distributed;
 using OrchardCore.Modules;
-using OrchardCore.Try.Services;
 using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace TryOrchardCore.Web;
+namespace OrchardCore.Try.Services;
 
 public sealed class WeeklyTenantCleanupService(IShellHost host, ILogger<WeeklyTenantCleanupService> logger) : BackgroundService
 {

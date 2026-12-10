@@ -7,6 +7,7 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+		<PackageReference Include="NCrontab" Version="3.4.0" />
 		<PackageReference Include="OrchardCore.Admin.Abstractions" Version="3.0.1" />
 		<PackageReference Include="OrchardCore.ContentManagement" Version="3.0.1" />
 		<PackageReference Include="OrchardCore.ContentFields" Version="3.0.1" />
