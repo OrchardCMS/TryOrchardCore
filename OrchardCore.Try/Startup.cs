@@ -14,7 +14,7 @@ public class Startup : StartupBase
     public override void ConfigureServices(IServiceCollection services)
     {
         services.AddSetup();
-        services.AddHostedService<DisableTenantsBackgroundService>();
+        services.AddScoped<DemoTenantStorage>();
         services.AddDataMigration<Migrations>();
     }
 

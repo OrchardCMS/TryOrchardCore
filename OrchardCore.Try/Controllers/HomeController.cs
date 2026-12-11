@@ -12,6 +12,7 @@ using OrchardCore.Environment.Shell.Configuration;
 using OrchardCore.Environment.Shell.Models;
 using OrchardCore.Modules;
 using OrchardCore.Setup.Services;
+using OrchardCore.Try.Services;
 using OrchardCore.Try.ViewModels;
 using OrchardCore.Users.Services;
 using System;
@@ -19,12 +20,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Encodings.Web;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace OrchardCore.Try.Controllers;
 
-public sealed partial class HomeController : Controller
+public sealed class HomeController : Controller
 {
     private readonly static string[] randomChars =
     [
@@ -36,11 +36,14 @@ public sealed partial class HomeController : Controller
 
     private const string defaultAdminName = "admin";
     private const string dataProtectionPurpose = "Password";
+    private const string registrationTokenVersionKey = "OrchardCore.Try:RegistrationTokenVersion";
+    private const string registrationTokenVersion = "2";
     private const string emailSubject = "Your Orchard Core demo site is ready";
     private const bool emailToBcc = false;
 
     private readonly IUserService _userService;
     private readonly IShellSettingsManager _shellSettingsManager;
+    private readonly DemoTenantStorage _tenantStorage;
     private readonly IShellHost _shellHost;
     private readonly IEmailService _emailService;
     private readonly ISetupService _setupService;
@@ -55,6 +58,7 @@ public sealed partial class HomeController : Controller
     public HomeController(
         IUserService userService,
         IShellSettingsManager shellSettingsManager,
+        DemoTenantStorage tenantStorage,
         IShellHost shellHost,
         IEmailService emailService,
         ISetupService setupService,
@@ -69,6 +73,7 @@ public sealed partial class HomeController : Controller
     {
         _userService = userService;
         _shellSettingsManager = shellSettingsManager;
+        _tenantStorage = tenantStorage;
         _shellHost = shellHost;
         _emailService = emailService;
         _setupService = setupService;
@@ -109,14 +114,16 @@ public sealed partial class HomeController : Controller
             ModelState.AddModelError(nameof(RegisterUserViewModel.AcceptTerms), T["Please, accept the terms and conditions."]);
         }
 
-        if (!string.IsNullOrEmpty(model.Handle) && !TenantNameRegex().IsMatch(model.Handle))
+        if (!DemoTenantStorage.IsValidName(model.Handle))
         {
             ModelState.AddModelError(nameof(RegisterUserViewModel.Handle), T["Invalid tenant name. Must contain characters only and no spaces."]);
         }
 
+        MailMessage message = null;
         if (ModelState.IsValid)
         {
-            if (_shellHost.TryGetSettings(model.Handle, out _))
+            await using var nameLock = await _tenantStorage.LockAsync(model.Handle);
+            if (_tenantStorage.HasFiles(model.Handle) || await _tenantStorage.IsRegisteredAsync(model.Handle))
             {
                 ModelState.AddModelError(nameof(RegisterUserViewModel.Handle), T["This site name already exists."]);
             }
@@ -138,20 +145,22 @@ public sealed partial class HomeController : Controller
                     var shellSettings = new ShellSettings
                     {
                         Name = model.Handle,
-                        RequestUrlPrefix = model.Handle.ToLower(),
+                        VersionId = Guid.NewGuid().ToString("N"),
+                        RequestUrlPrefix = model.Handle.ToLowerInvariant(),
                         RequestUrlHost = null,
                         State = TenantState.Uninitialized
                     };
                     shellSettings["Description"] = $"{model.SiteName} {model.Email}";
                     shellSettings["RecipeName"] = model.RecipeName;
                     shellSettings["DatabaseProvider"] = "Sqlite";
+                    shellSettings[registrationTokenVersionKey] = registrationTokenVersion;
 
                     await _shellSettingsManager.SaveSettingsAsync(shellSettings);
                     await _shellHost.GetOrCreateShellContextAsync(shellSettings);
 
                     var siteUrl = GetTenantUrl(shellSettings);
 
-                    var dataProtector = _dataProtectionProvider.CreateProtector(dataProtectionPurpose).ToTimeLimitedDataProtector();
+                    var dataProtector = GetPasswordProtector(shellSettings);
                     var encryptedPassword = dataProtector.Protect(adminPassword, _clock.UtcNow.Add(new TimeSpan(24, 0, 0)));
                     var confirmationLink = Url.Action(nameof(Confirm), "Home", new { email = model.Email, handle = model.Handle, siteName = model.SiteName, ep = encryptedPassword }, Request.Scheme);
 
@@ -175,7 +184,7 @@ public sealed partial class HomeController : Controller
                         htmlBody = writer.ToString();
                     }
 
-                    var message = new MailMessage
+                    message = new MailMessage
                     {
                         To = model.Email,
                         Subject = emailSubject,
@@ -186,17 +195,20 @@ public sealed partial class HomeController : Controller
                     {
                         message.Bcc = _smtpSettingsOptions.Value.DefaultSender;
                     }
-
-                    await _emailService.SendAsync(message);
-
-                    if (isAjax)
-                    {
-                        return Json(new { success = true });
-                    }
-
-                    return RedirectToAction(nameof(Success));
                 }
             }
+        }
+
+        if (message != null)
+        {
+            await _emailService.SendAsync(message);
+
+            if (isAjax)
+            {
+                return Json(new { success = true });
+            }
+
+            return RedirectToAction(nameof(Success));
         }
 
         if (isAjax)
@@ -220,6 +232,12 @@ public sealed partial class HomeController : Controller
 
     public async Task<IActionResult> Confirm(string email, string handle, string siteName, string ep)
     {
+        if (!DemoTenantStorage.IsValidName(handle))
+        {
+            return NotFound();
+        }
+
+        await using var locker = await _tenantStorage.LockAsync(handle);
         if (!_shellHost.TryGetSettings(handle, out var shellSettings))
         {
             return NotFound();
@@ -235,7 +253,11 @@ public sealed partial class HomeController : Controller
                 return NotFound();
             }
 
-            var password = Decrypt(ep);
+            var password = Decrypt(ep, shellSettings);
+            if (password == null)
+            {
+                return BadRequest();
+            }
 
             var setupContext = new SetupContext
             {
@@ -269,11 +291,19 @@ public sealed partial class HomeController : Controller
         return Redirect("~/" + handle);
     }
 
-    private string Decrypt(string encryptedString)
+    private ITimeLimitedDataProtector GetPasswordProtector(ShellSettings settings)
+    {
+        var protector = _dataProtectionProvider.CreateProtector(dataProtectionPurpose);
+        // Existing unversioned links use the original protector.
+        return (settings[registrationTokenVersionKey] == registrationTokenVersion ? protector.CreateProtector(settings.TenantId) : protector)
+            .ToTimeLimitedDataProtector();
+    }
+
+    private string Decrypt(string encryptedString, ShellSettings settings)
     {
         try
         {
-            var dataProtector = _dataProtectionProvider.CreateProtector(dataProtectionPurpose).ToTimeLimitedDataProtector();
+            var dataProtector = GetPasswordProtector(settings);
 
             return dataProtector.Unprotect(encryptedString, out var expiration);
         }
@@ -355,7 +385,4 @@ public sealed partial class HomeController : Controller
 
         return new string(chars.ToArray());
     }
-
-    [GeneratedRegex(@"^\w+$")]
-    private static partial Regex TenantNameRegex();
 }

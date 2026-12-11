@@ -260,8 +260,8 @@
 
           <mj-text mj-class="muted" font-size="14px" line-height="22px" color="#6B5636" padding="0" css-class="oc-note-text">
             <span class="oc-note-strong" style="color:#7A4A0B;font-weight:600;">Heads up:</span>
-            this site will be disabled on
-            <strong class="oc-note-strong" style="color:#7A4A0B;">Sunday at 10PM CET</strong>.
+            we delete all demo sites every
+            <strong class="oc-note-strong" style="color:#7A4A0B;">Sunday at 23:59 UTC</strong>.
             Export anything you want to keep before then.
           </mj-text>
         </mj-column>
