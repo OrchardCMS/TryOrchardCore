@@ -37,6 +37,7 @@ public sealed class HomeController : Controller
     private const string defaultAdminName = "admin";
     private const string dataProtectionPurpose = "Password";
     private const string registrationTokenVersionKey = "OrchardCore.Try:RegistrationTokenVersion";
+    private const string registrationTokenVersion = "2";
     private const string emailSubject = "Your Orchard Core demo site is ready";
     private const bool emailToBcc = false;
 
@@ -152,7 +153,7 @@ public sealed class HomeController : Controller
                     shellSettings["Description"] = $"{model.SiteName} {model.Email}";
                     shellSettings["RecipeName"] = model.RecipeName;
                     shellSettings["DatabaseProvider"] = "Sqlite";
-                    shellSettings[registrationTokenVersionKey] = "2";
+                    shellSettings[registrationTokenVersionKey] = registrationTokenVersion;
 
                     await _shellSettingsManager.SaveSettingsAsync(shellSettings);
                     await _shellHost.GetOrCreateShellContextAsync(shellSettings);
@@ -294,7 +295,7 @@ public sealed class HomeController : Controller
     {
         var protector = _dataProtectionProvider.CreateProtector(dataProtectionPurpose);
         // Existing unversioned links use the original protector.
-        return (settings[registrationTokenVersionKey] == "2" ? protector.CreateProtector(settings.TenantId) : protector)
+        return (settings[registrationTokenVersionKey] == registrationTokenVersion ? protector.CreateProtector(settings.TenantId) : protector)
             .ToTimeLimitedDataProtector();
     }
 
