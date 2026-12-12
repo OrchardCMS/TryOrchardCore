@@ -42,7 +42,6 @@ jobs:
 
   deploy:
     name: Deploy
-    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     needs: build
     environment:
@@ -55,12 +54,23 @@ jobs:
           name: publish-package
           path: ${{ runner.temp }}/publish
 
+      # Stopping the app with an app_offline.htm file. Without this, files will remain locked and the deployment will
+      # fail with a generic error.
+      - name: Deploy App Offline to Azure Web App
+        uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3
+        with:
+          app-name: ${{ secrets.AZURE_WEBAPP_NAME }}
+          slot-name: 'Production'
+          package: AppOffline
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          clean: false
+      
       - name: Deploy Website to Azure Web App
         id: deploy-to-webapp
         uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3
         with:
-          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
-          slot-name: Production
+          app-name: ${{ secrets.AZURE_WEBAPP_NAME }}
+          slot-name: 'Production'
           package: ${{ runner.temp }}/publish
           publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
           # Preserve the site's database and media files.
