@@ -16,6 +16,16 @@
 		<ProjectReference Include="..\OrchardCore.Try\OrchardCore.Try.csproj" />
 		<ProjectReference Include="..\Themes\TheTryTheme\TheTryTheme.csproj" />
 	</ItemGroup>
+  
+  <ItemGroup>
+    <None Remove="AppOffline\app_offline.htm" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="AppOffline\app_offline.htm">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
 
 	<ItemGroup>
 		<DotNetCliToolReference Include="Microsoft.DotNet.Xdt.Tools" Version="2.0.0" />
